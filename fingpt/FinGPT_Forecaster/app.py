@@ -14,6 +14,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from transformers import AutoTokenizer, AutoModelForCausalLM, TextStreamer
 from market_sentiment import enrich_recent_market_sentiment, format_market_sentiment_prompt
+from sector_daily import generate_daily_report, SECTORS
 
 # Increase HuggingFace Hub timeout to handle slow network connections or large file downloads
 os.environ.setdefault("HF_HUB_TIMEOUT", "120")
@@ -283,18 +284,28 @@ def predict(ticker, date, n_weeks, use_basics, use_market_sentiment):
     return info, answer
 
 
-demo = gr.Interface(
+def run_sector_report(target_date):
+    if not target_date:
+        target_date = get_curday()
+    try:
+        report = generate_daily_report(target_date)
+    except Exception as e:
+        report = f"生成报告失败：{e}"
+    return report
+
+
+forecaster_tab = gr.Interface(
     predict,
     inputs=[
         gr.Textbox(
             label="Ticker",
             value="AAPL",
-            info="Companys from Dow-30 are recommended"
+            info="Any US stock ticker symbol"
         ),
         gr.Textbox(
             label="Date",
             value=get_curday,
-            info="Date from which the prediction is made, use format yyyy-mm-dd"
+            info="Date from which the prediction is made, format yyyy-mm-dd"
         ),
         gr.Slider(
             minimum=1,
@@ -302,36 +313,54 @@ demo = gr.Interface(
             value=3,
             step=1,
             label="n_weeks",
-            info="Information of the past n weeks will be utilized, choose between 1 and 4"
+            info="Past n weeks of information will be used"
         ),
         gr.Checkbox(
             label="Use Latest Basic Financials",
             value=False,
-            info="If checked, the latest quarterly reported basic financials of the company is taken into account."
         ),
         gr.Checkbox(
             label="Use Structured Market Sentiment",
             value=False,
-            info="If checked, recent cross-source market sentiment is added when ADANOS_API_KEY is configured."
+            info="Requires ADANOS_API_KEY"
         )
     ],
     outputs=[
+        gr.Textbox(label="Information"),
+        gr.Textbox(label="Response")
+    ],
+    title="FinGPT Forecaster",
+    description=(
+        "Stock price movement prediction powered by FinGPT.\n\n"
+        "**Disclaimer: Not financial advice. Do not trade real money based on these outputs.**"
+    ),
+)
+
+sector_report_tab = gr.Interface(
+    run_sector_report,
+    inputs=[
         gr.Textbox(
-            label="Information"
-        ),
-        gr.Textbox(
-            label="Response"
+            label="分析日期",
+            value=get_curday,
+            info="格式 yyyy-mm-dd，留空则使用今日"
         )
     ],
-    title="FinGPT-Forecaster",
-    description="""FinGPT-Forecaster takes random market news and optional basic financials related to the specified company from the past few weeks as input and responds with the company's **positive developments** and **potential concerns**. Then it gives out a **prediction** of stock price movement for the coming week and its **analysis** summary.
-This model is finetuned on Llama2-7b-chat-hf with LoRA on the past year's DOW30 market data. Inference in this demo uses fp16 and **welcomes any ticker symbol**.
-Company profile & Market news & Basic financials & Stock prices are retrieved using **yfinance & finnhub**.
-Optional structured market sentiment can be added with **Adanos** when `ADANOS_API_KEY` is configured.
-This is just a demo showing what this model is capable of. Results inferred from randomly chosen news can be strongly biased.
-For more detailed and customized implementation, refer to our FinGPT project: <https://github.com/AI4Finance-Foundation/FinGPT>
-**Disclaimer: Nothing herein is financial advice, and NOT a recommendation to trade real money. Please use common sense and always first consult a professional before trading or investing.**
-"""
+    outputs=[
+        gr.Textbox(label="每日板块报告", lines=40)
+    ],
+    title="每日五大板块分析",
+    description=(
+        "每日对五大板块（美股 / AI硬件 / SaaS / 太空 / 生物科技）输出：\n"
+        "**主线 · 龙头 · 相对强度 · 风险提示**\n\n"
+        "数据来源：yfinance & Finnhub。需配置 `OPENAI_API_KEY` 与 `FINNHUB_API_KEY`。\n\n"
+        "**免责声明：仅供参考，不构成投资建议。**"
+    ),
+)
+
+demo = gr.TabbedInterface(
+    [sector_report_tab, forecaster_tab],
+    tab_names=["📊 每日板块报告", "🔮 个股预测"],
+    title="FinGPT — 美股分析平台",
 )
 
 demo.launch()
